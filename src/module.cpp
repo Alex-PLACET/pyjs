@@ -9,6 +9,7 @@
 #include <emscripten/html5.h>
 
 #include <iostream>
+#include <stdexcept>
 #include <string>
 
 namespace nb = nanobind;
@@ -40,6 +41,15 @@ EM_JS(int, pyjs_js_sync_enter, (), {
 
 EM_JS(void, pyjs_js_sync_leave, (int could_suspend), {
     pyjsCore.syncLeave(could_suspend);
+});
+
+EM_JS(int, pyjs_main_loop_owner, (), {
+    if (!MainLoop.func) return 0;
+    return MainLoop.func.__pyjsMainLoop ? 1 : 2;
+});
+
+EM_JS(void, pyjs_claim_main_loop, (), {
+    MainLoop.func.__pyjsMainLoop = true;
 });
 
 namespace
@@ -178,12 +188,6 @@ namespace
         Py_XDECREF(ret);
     }
 
-    // emscripten_cancel_main_loop alone fails strangely: a new (empty) loop
-    // must be set right away
-    void noop_callback()
-    {
-    }
-
     // one requestAnimationFrame tick: calls the Python callable with the frame
     // time (ms); the loop continues while it returns something truthy. The
     // loop owns a reference to the callable, released when the loop ends.
@@ -318,9 +322,27 @@ NB_MODULE(pyjs_core, m)
 
     m.def("_set_main_loop_callback",
           [](nb::handle callback, int fps)
-          { emscripten_set_main_loop_arg(main_loop_callback, callback.ptr(), fps, false); });
-    m.def("_cancel_main_loop", []() { emscripten_cancel_main_loop(); });
-    m.def("_set_noop_main_loop", []() { emscripten_set_main_loop(noop_callback, 1, false); });
+          {
+              const int owner = pyjs_main_loop_owner();
+              if (owner == 2)
+              {
+                  throw std::runtime_error("The Emscripten main loop is owned by another library");
+              }
+              if (owner == 1)
+              {
+                  emscripten_cancel_main_loop();
+              }
+              emscripten_set_main_loop_arg(main_loop_callback, callback.ptr(), fps, false);
+              pyjs_claim_main_loop();
+          });
+    m.def("_cancel_main_loop",
+          []()
+          {
+              if (pyjs_main_loop_owner() == 1)
+              {
+                  emscripten_cancel_main_loop();
+              }
+          });
     m.def("_request_animation_frame_loop",
           [](nb::handle callback)
           {

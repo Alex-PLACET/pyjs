@@ -209,7 +209,11 @@ _callback_entry_point = None
 
 def set_main_loop_callback(py_callback, fps=0):
     """Call ``py_callback(dt)`` repeatedly from the emscripten main loop
-    (`fps` 0: once per browser animation frame)."""
+    (`fps` 0: once per browser animation frame).
+
+    Replacing a pyjs callback warns. If another library owns the main loop,
+    raise ``RuntimeError`` without replacing or cancelling its callback.
+    """
     global _callback_entry_point
     if _callback_entry_point is not None:
         # show a warning if the callback is already set
@@ -221,19 +225,19 @@ def set_main_loop_callback(py_callback, fps=0):
             UserWarning,
         )
 
-        cancel_main_loop()
-
-    _callback_entry_point = _CallbackEntryPoint(py_callback)
-
-    pyjs_core._set_main_loop_callback(_callback_entry_point, int(fps))
+    callback = _CallbackEntryPoint(py_callback)
+    pyjs_core._set_main_loop_callback(callback, int(fps))
+    _callback_entry_point = callback
 
 
 def cancel_main_loop():
-    """Cancel the main loop callback."""
+    """Cancel the pyjs main loop callback.
+
+    If another library has taken over the main loop, leave its callback running.
+    """
     global _callback_entry_point
     if _callback_entry_point is not None:
         pyjs_core._cancel_main_loop()
-        pyjs_core._set_noop_main_loop()
         _callback_entry_point = None
     else:
         warnings.warn("No main loop callback is set to cancel.", UserWarning)
