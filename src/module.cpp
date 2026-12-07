@@ -43,7 +43,14 @@ EM_JS(void, pyjs_js_sync_leave, (int could_suspend), {
     pyjsCore.syncLeave(could_suspend);
 });
 
-EM_JS(int, pyjs_main_loop_owner, (), {
+enum MainLoopOwner : int
+{
+    MAIN_LOOP_NONE = 0,
+    MAIN_LOOP_PYJS = 1,
+    MAIN_LOOP_FOREIGN = 2,
+};
+
+EM_JS(MainLoopOwner, pyjs_main_loop_owner, (), {
     if (!MainLoop.func) return 0;
     return MainLoop.func.__pyjsMainLoop ? 1 : 2;
 });
@@ -323,12 +330,12 @@ NB_MODULE(pyjs_core, m)
     m.def("_set_main_loop_callback",
           [](nb::handle callback, int fps)
           {
-              const int owner = pyjs_main_loop_owner();
-              if (owner == 2)
+              const MainLoopOwner owner = pyjs_main_loop_owner();
+              if (owner == MAIN_LOOP_FOREIGN)
               {
                   throw std::runtime_error("The Emscripten main loop is owned by another library");
               }
-              if (owner == 1)
+              if (owner == MAIN_LOOP_PYJS)
               {
                   emscripten_cancel_main_loop();
               }
@@ -338,7 +345,7 @@ NB_MODULE(pyjs_core, m)
     m.def("_cancel_main_loop",
           []()
           {
-              if (pyjs_main_loop_owner() == 1)
+              if (pyjs_main_loop_owner() == MAIN_LOOP_PYJS)
               {
                   emscripten_cancel_main_loop();
               }
